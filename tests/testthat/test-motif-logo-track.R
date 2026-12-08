@@ -8,10 +8,22 @@ test_that("PPMs are normalized and reverse-complemented", {
     expect_equal(GvizRegulatoryTracks:::.as_ppm_matrix(counts, "PCM"), ppm)
 
     oriented <- GvizRegulatoryTracks:::.oriented_motif_ppm
+    comp <- GvizRegulatoryTracks:::.complement_ppm(ppm)
+    # Forward axis: + strand unchanged, - strand reverse-complemented
+    expect_equal(oriented(ppm, "+", FALSE, TRUE), ppm)
     expect_equal(oriented(ppm, "-", FALSE, TRUE), rc)
     expect_equal(oriented(ppm, "-", FALSE, FALSE), ppm)
-    expect_equal(oriented(ppm, "-", TRUE, TRUE), ppm)
-    expect_equal(oriented(ppm, "+", TRUE, TRUE), rc)
+    # Reversed axis: Grid xscale already reverses genomic positions, so only
+    # base complementation is applied on top of reference-strand orientation.
+    expect_equal(oriented(ppm, "+", TRUE, TRUE), comp)
+    expect_equal(
+        oriented(ppm, "-", TRUE, TRUE),
+        GvizRegulatoryTracks:::.complement_ppm(rc)
+    )
+    expect_equal(
+        max.col(t(oriented(ppm, "-", TRUE, TRUE))),
+        c(2, 1)
+    )
 })
 
 test_that("motif widths and IDs are validated", {
@@ -582,4 +594,79 @@ test_that("motif tracks support an independent display-label column", {
     )
     expect_equal(reverse_layout$just, c("right", "center", "left"))
     expect_true(all(reverse_layout$x > 1 & reverse_layout$x < 100))
+})
+
+test_that("motif track handles label collisions, NA motif names, empty titles, and NA borders", {
+    motif <- rbind(
+        A = c(0.9, 0.05), C = c(0.05, 0.9),
+        G = c(0.025, 0.025), T = c(0.025, 0.025)
+    )
+    # Pre-existing `label` column must NOT override motif_id when labelColumn = NULL
+    hit <- GenomicRanges::GRanges(
+        "chr1", IRanges::IRanges(10, 11), strand = "+",
+        motif_id = "M1", label = "unrelated_label", relative_score = 0.5
+    )
+    track <- MotifLogoTrack(hit, list(M1 = motif), showLabels = TRUE)
+    expect_equal(
+        GvizRegulatoryTracks:::.motif_hit_labels(
+            methods::slot(track, "variables")$hits, FALSE
+        ),
+        "M1"
+    )
+
+    # NA in motif list names is rejected
+    bad_motifs <- list(motif, motif)
+    names(bad_motifs) <- c("M1", NA_character_)
+    expect_error(MotifLogoTrack(hit, bad_motifs), "named list")
+
+    # Empty legend title produces no warning, and wide tick labels expand legend width
+    grDevices::pdf(NULL, width = 7, height = 2)
+    on.exit(if (grDevices::dev.cur() > 1L) grDevices::dev.off(), add = TRUE)
+    expect_no_warning(
+        empty_w <- GvizRegulatoryTracks:::.score_legend_width("", 16)
+    )
+    expect_equal(empty_w, 16)
+    wide_tick_w <- GvizRegulatoryTracks:::.score_legend_width(
+        "s", 10, tickLabels = c("-123456789", "0", "123456789")
+    )
+    expect_gt(wide_tick_w, 10)
+
+    # scoreLegendColor is honored for brightness/border when motifColorBy = "motif_id"
+    bright_track <- MotifLogoTrack(
+        hit, list(M1 = motif), motifColorBy = "motif_id",
+        motifPalette = c(M1 = "#0072B2"),
+        scoreColumn = "relative_score", scoreAesthetic = "brightness",
+        scoreColor = "#000000", scoreLegendColor = "#AA0000",
+        scorePalette = c("#00FF00", "#0000FF"),
+        scoreLegendPosition = "left"
+    )
+    bright_vars <- methods::slot(bright_track, "variables")
+    expect_identical(bright_vars$scoreLegendPosition, "left")
+    legend_styles <- GvizRegulatoryTracks:::.score_legend_styles(bright_vars, n = 3L)
+    expect_equal(toupper(legend_styles$fill[3L]), "#AA0000")
+
+    # rangeBorder = NA is accepted and renders cleanly, including with 0 visible hits
+    borderless <- MotifLogoTrack(
+        hit, list(M1 = motif), display = "ranges", rangeBorder = NA,
+        scoreColumn = "relative_score", scoreAesthetic = "fill",
+        scoreLegendTitle = "", scoreLegendPosition = "left"
+    )
+    expect_true(is.na(methods::slot(borderless, "variables")$rangeBorder))
+    expect_no_error(Gviz::plotTracks(borderless, chromosome = "chr1", from = 1, to = 50))
+    expect_no_error(Gviz::plotTracks(borderless, chromosome = "chr1", from = 100, to = 200))
+})
+
+test_that("motif y-axis draws visible inward ticks and labels inside viewport", {
+    grDevices::pdf(NULL, width = 7, height = 2)
+    on.exit(if (grDevices::dev.cur() > 1L) grDevices::dev.off(), add = TRUE)
+    tree <- grid::grid.grabExpr({
+        grid::pushViewport(grid::viewport(xscale = c(1, 20), yscale = c(0, 15), clip = "on"))
+        GvizRegulatoryTracks:::.draw_motif_yaxis(baseline = 2, motifHeight = 10)
+        grid::popViewport()
+    })
+    labels <- unlist(
+        lapply(tree$children, function(g) if (inherits(g, "text")) g$label),
+        use.names = FALSE
+    )
+    expect_equal(labels, c("0", "1", "2"))
 })

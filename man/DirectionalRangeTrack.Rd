@@ -47,7 +47,8 @@ the feature values are used.}
 containing at least one color per feature.}
 
 \item{border, boundaryColor, labelColor}{Colors for range outlines, the left
-track boundary, and optional labels.}
+track boundary, and optional labels. \code{border} may be \code{NA} for borderless
+ranges.}
 
 \item{triangleWidth}{Fixed triangle width in millimetres. Very short ranges
 cap the triangle at 45 percent of their displayed width.}
@@ -90,6 +91,8 @@ Draw stranded genomic ranges as compact rectangles with a shallow triangular
 point. The point has a fixed physical width and the same height as the body,
 avoiding the oversized, span-dependent arrowheads used by standard Gviz
 annotation arrows. Overlapping ranges are assigned deterministic lanes.
+Supply \code{from}, \code{to}, and \code{chromosome} to \code{Gviz::plotTracks()}; Gviz does not
+infer plotting limits from tracks with a custom callback.
 }
 \examples{
 hits <- GenomicRanges::GRanges(

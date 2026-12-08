@@ -89,7 +89,9 @@ the displayed scores.}
 \item{display}{Rendering mode: automatic letters/signal switching, forced
 letters, or forced signal.}
 
-\item{font}{A font name returned by \code{ggseqlogo::list_fonts(FALSE)}.}
+\item{font}{Glyph font name. \code{"roboto_medium"} is bundled; other fonts
+returned by \code{ggseqlogo::list_fonts(FALSE)} require the optional
+\code{ggseqlogo} package.}
 
 \item{showAxis}{Let Gviz draw its standard numeric y axis in the title panel.
 Standard Gviz display parameters such as \code{col.axis}, \code{cex.axis}, and

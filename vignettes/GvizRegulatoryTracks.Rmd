@@ -1,0 +1,145 @@
+---
+title: "Getting Started with GvizRegulatoryTracks"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Getting Started with GvizRegulatoryTracks}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r setup, include = FALSE}
+knitr::opts_chunk$set(
+    collapse = TRUE,
+    comment = "#>",
+    fig.width = 7,
+    fig.height = 4.5
+)
+```
+
+`GvizRegulatoryTracks` provides three custom Grid-based tracks for
+[Gviz](https://bioconductor.org/packages/Gviz):
+
+- `ScoreSequenceTrack()` (alias `DynSeqTrack()`): draws signed, base-resolution
+  nucleotide scores (such as ChromBPNet contribution scores or phyloP
+  conservation) with Gviz's standard numeric y-axis and automatic zoom-out to
+  a `Gviz::DataTrack`.
+- `MotifLogoTrack()`: renders strand-aware information-content sequence logos
+  directly over genomic motif matches, with deterministic overlap lanes and
+  optional quantitative score styling.
+- `DirectionalRangeTrack()`: draws stranded genomic ranges with fixed-width
+  arrow tips (or rectangles with internal strand indicators) that do not
+  distort across zoom levels.
+
+## Building a Multi-Track Locus Plot
+
+All three constructors return standard `Gviz::CustomTrack` objects (and
+`ScoreSequenceTrack()` also inherits from `Gviz::NumericTrack`). Because Gviz
+does not infer plotting limits from custom callbacks, always supply
+`chromosome`, `from`, and `to` to `Gviz::plotTracks()`.
+
+```{r example-plot}
+library(Gviz)
+library(GenomicRanges)
+library(IRanges)
+library(GvizRegulatoryTracks)
+
+# 1. Signed nucleotide scores (e.g., ChromBPNet contribution scores)
+seq_str <- "GCTAGCATGCATGCTAGCTAGCATGCATGCTAGC"
+scores <- c(
+    0.05, 0.08, -0.04, 0.12, 0.35, 0.62, 0.78, 0.54, 0.21, -0.10,
+    -0.05, 0.04, 0.09, 0.15, -0.22, -0.45, -0.30, 0.05, 0.12, 0.48,
+    0.85, 0.92, 0.66, 0.40, 0.18, 0.06, -0.08, -0.15, 0.03, 0.07,
+    0.11, -0.05, 0.02, 0.04
+)
+
+score_track <- DynSeqTrack(
+    sequence = seq_str,
+    scores = scores,
+    chromosome = "chr1",
+    start = 1001L,
+    name = "Contribution\n[score]"
+)
+
+# 2. Motif logos positioned over matching intervals
+m1 <- rbind(
+    A = c(0.05, 0.85, 0.05, 0.05, 0.80, 0.05),
+    C = c(0.85, 0.05, 0.05, 0.85, 0.05, 0.05),
+    G = c(0.05, 0.05, 0.85, 0.05, 0.10, 0.85),
+    T = c(0.05, 0.05, 0.05, 0.05, 0.05, 0.05)
+)
+hits <- GRanges(
+    "chr1",
+    IRanges(c(1005L, 1020L), width = 6L),
+    strand = c("+", "-"),
+    motif_id = c("M1", "M1"),
+    relative_score = c(0.92, 0.78)
+)
+
+motif_track <- MotifLogoTrack(
+    hits = hits,
+    motifs = list(M1 = m1),
+    scoreColumn = "relative_score",
+    scoreAesthetic = "opacity",
+    scoreLimits = c(0.5, 1.0),
+    showLabels = TRUE,
+    showStrand = TRUE,
+    showAxis = TRUE,
+    motifHeight = 8,
+    name = "Motif logos"
+)
+
+# 3. Directional regulatory elements
+elements <- GRanges(
+    "chr1",
+    IRanges(c(1003L, 1018L), width = c(12L, 13L)),
+    strand = c("+", "-"),
+    feature = c("enhancer", "repressor")
+)
+
+direction_track <- DirectionalRangeTrack(
+    elements,
+    fill = c(enhancer = "#0072B2", repressor = "#D55E00"),
+    border = NA,
+    showLabels = TRUE,
+    labelPosition = "above",
+    name = "Elements"
+)
+
+plotTracks(
+    list(GenomeAxisTrack(), score_track, motif_track, direction_track),
+    chromosome = "chr1",
+    from = 1001L,
+    to = 1034L,
+    sizes = c(0.5, 1.2, 1.2, 0.8),
+    background.title = "transparent",
+    col.border.title = "transparent",
+    fontcolor.title = "#222222"
+)
+```
+
+## Reversed-Strand Views and Dynamic Axis Limits
+
+All three tracks respect Gviz's `reverseStrand = TRUE` axis orientation:
+nucleotide letters are complemented without horizontal mirroring, motif logos
+stay aligned base-for-base with the sequence track, and directional shapes flip
+with the axis.
+
+You can also update quantitative limits on a `ScoreSequenceTrack` after
+construction using `Gviz::displayPars()`, or compute shared symmetric limits
+across tracks with `scoreYlim()`.
+
+```{r reverse-strand-example}
+Gviz::displayPars(score_track) <- list(ylim = scoreYlim(scores, padding = 0.1))
+
+plotTracks(
+    list(GenomeAxisTrack(), score_track, motif_track, direction_track),
+    chromosome = "chr1",
+    from = 1001L,
+    to = 1034L,
+    reverseStrand = TRUE,
+    sizes = c(0.5, 1.2, 1.2, 0.8),
+    background.title = "transparent",
+    col.border.title = "transparent",
+    fontcolor.title = "#222222"
+)
+```

@@ -44,8 +44,15 @@ All return normal `Gviz::CustomTrack` objects. They can be combined with
 ## Installation
 
 ```r
+# Recommended (resolves Bioconductor dependencies automatically):
+BiocManager::install("jjfroehlich/GvizRegulatoryTracks")
+
+# Or via remotes:
 remotes::install_github("jjfroehlich/GvizRegulatoryTracks")
 ```
+
+To build the introductory vignette during installation, pass
+`build_vignettes = TRUE` and open it with `vignette("GvizRegulatoryTracks")`.
 
 ## Basic Usage
 
@@ -166,7 +173,9 @@ score_logo <- MotifLogoTrack(
 
 `scoreAesthetic` supports `fill`, `brightness`, `opacity`, and `border`. Motif
 ID can control fill while a score controls brightness, opacity, or border. Set
-`showScoreLegend = FALSE` when no legend is wanted.
+`showScoreLegend = FALSE` when no legend is wanted, or move the legend with
+`scoreLegendPosition = "left"`. Use `rangeBorder = NA` for borderless overview
+ranges.
 
 Logos have a fixed maximum physical height, controlled by `motifHeight` in mm.
 Use `sizes` in `plotTracks()` to give tracks with many overlapping lanes more
@@ -197,8 +206,9 @@ direction_track <- DirectionalRangeTrack(
 
 Named `fill` vectors map feature values to colors. An unnamed vector assigns
 colors in first-seen feature order. Labels can come from a separate metadata
-column through `labelColumn`. Pointed geometry and strand indicators preserve
-their displayed direction when Gviz reverses the genomic axis.
+column through `labelColumn`, and `border = NA` draws borderless ranges.
+Pointed geometry and strand indicators preserve their displayed direction when
+Gviz reverses the genomic axis.
 
 ## Coordinate Conventions
 
@@ -212,23 +222,3 @@ their displayed direction when Gviz reverses the genomic axis.
   a visible one-base footprint for width-one ranges.
 
 For example, BED `chr1 9 12` imports as `chr1:10-12`, with width three.
-
-## Development
-
-Run the tests:
-
-```r
-devtools::test()
-```
-
-Run the package check:
-
-```r
-devtools::check()
-```
-
-## Support
-
-Please [open an issue](https://github.com/jjfroehlich/GvizRegulatoryTracks/issues)
-if you find a problematic genomic input or want to contribute another track
-style.

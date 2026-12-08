@@ -1,22 +1,9 @@
 .assign_directional_lanes <- function(hits, stacking) {
     if (identical(stacking, "dense")) return(rep.int(1L, length(hits)))
-    ord <- order(
+    .assign_range_lanes(
         IRanges::start(hits), IRanges::end(hits),
-        as.character(GenomicRanges::strand(hits)), seq_along(hits)
+        GenomicRanges::strand(hits)
     )
-    lanes <- integer(length(hits))
-    lane_ends <- integer()
-    for (idx in ord) {
-        available <- which(IRanges::start(hits)[idx] > lane_ends)
-        lane <- if (length(available)) available[1L] else length(lane_ends) + 1L
-        lanes[idx] <- lane
-        if (lane > length(lane_ends)) {
-            lane_ends <- c(lane_ends, IRanges::end(hits)[idx])
-        } else {
-            lane_ends[lane] <- IRanges::end(hits)[idx]
-        }
-    }
-    lanes
 }
 
 .resolve_directional_fills <- function(features, fill) {
@@ -104,8 +91,13 @@
     fills <- vars$fills[keep]
     lanes <- S4Vectors::mcols(hits)$lane
     nlanes <- max(1L, if (length(lanes)) max(lanes) else 1L)
+    upper_y <- if (vars$showLabels && identical(vars$labelPosition, "above")) {
+        max(nlanes + 0.6, nlanes + vars$rangeHeight / 2 + 0.45)
+    } else {
+        nlanes + 0.6
+    }
     grid::pushViewport(grid::viewport(
-        xscale = xscale, yscale = c(0.4, nlanes + 0.6), clip = "on"
+        xscale = xscale, yscale = c(0.4, upper_y), clip = "on"
     ))
     on.exit(grid::popViewport(), add = TRUE)
     if (vars$showBoundary) {
@@ -114,22 +106,25 @@
         )
     }
     if (!length(hits)) return(invisible(NULL))
+    starts <- IRanges::start(hits)
+    ends <- IRanges::end(hits)
+    widths <- IRanges::width(hits)
+    strands <- as.character(GenomicRanges::strand(hits))
     fixed_width_native <- abs(grid::convertWidth(
         grid::unit(vars$triangleWidth, "mm"), "native", valueOnly = TRUE
     ))
+    border_col <- if (is.na(vars$border)) {
+        NA
+    } else {
+        grDevices::adjustcolor(vars$border, alpha.f = vars$alpha)
+    }
     for (i in seq_along(hits)) {
-        tip_width <- .directional_tip_width(
-            IRanges::width(hits)[i], fixed_width_native
-        )
+        tip_width <- .directional_tip_width(widths[i], fixed_width_native)
         polygon <- if (identical(vars$geometry, "rectangle")) {
-            .directional_rectangle(
-                IRanges::start(hits)[i], IRanges::end(hits)[i],
-                lanes[i], vars$rangeHeight
-            )
+            .directional_rectangle(starts[i], ends[i], lanes[i], vars$rangeHeight)
         } else {
             .directional_polygon(
-                IRanges::start(hits)[i], IRanges::end(hits)[i],
-                GenomicRanges::strand(hits)[i], lanes[i], vars$rangeHeight,
+                starts[i], ends[i], strands[i], lanes[i], vars$rangeHeight,
                 tip_width
             )
         }
@@ -138,27 +133,24 @@
             y = grid::unit(polygon$y, "native"),
             gp = grid::gpar(
                 fill = grDevices::adjustcolor(fills[i], alpha.f = vars$alpha),
-                col = grDevices::adjustcolor(vars$border, alpha.f = vars$alpha),
+                col = border_col,
                 lwd = vars$borderWidth
             )
         )
     }
     if (!identical(vars$directionIndicator, "none")) {
-        strand_text <- as.character(GenomicRanges::strand(hits))
         glyph <- .directional_glyphs(
-            strand_text, reverseAxis = xscale[1L] > xscale[2L]
+            strands, reverseAxis = xscale[1L] > xscale[2L]
         )
         indicator_width_native <- abs(grid::convertWidth(
             grid::unit(1.1, "mm"), "native", valueOnly = TRUE
         ))
-        show_indicator <- nzchar(glyph) &
-            IRanges::width(hits) >= indicator_width_native
+        show_indicator <- nzchar(glyph) & widths >= indicator_width_native
         if (any(show_indicator)) {
             grid::grid.text(
                 glyph[show_indicator],
                 x = grid::unit(
-                    (IRanges::start(hits)[show_indicator] +
-                     IRanges::end(hits)[show_indicator]) / 2,
+                    (starts[show_indicator] + ends[show_indicator]) / 2,
                     "native"
                 ),
                 y = grid::unit(lanes[show_indicator], "native"),
@@ -174,14 +166,15 @@
         label_y <- if (identical(vars$labelPosition, "above")) {
             lanes + vars$rangeHeight / 2 + 0.08
         } else lanes
-        midpoint <- (IRanges::start(hits) + IRanges::end(hits)) / 2
+        midpoint <- (starts + ends) / 2
         label_layout <- .viewport_label_layout(midpoint, xscale)
         vertical_just <- if (identical(vars$labelPosition, "above")) {
             "bottom"
         } else "center"
+        hit_labels <- S4Vectors::mcols(hits)$label
         for (i in seq_along(hits)) {
             grid::grid.text(
-                S4Vectors::mcols(hits)$label[i],
+                hit_labels[i],
                 x = grid::unit(label_layout$x[i], "native"),
                 y = grid::unit(label_y[i], "native"),
                 just = c(label_layout$just[i], vertical_just),
@@ -200,6 +193,8 @@
 #' point. The point has a fixed physical width and the same height as the body,
 #' avoiding the oversized, span-dependent arrowheads used by standard Gviz
 #' annotation arrows. Overlapping ranges are assigned deterministic lanes.
+#' Supply `from`, `to`, and `chromosome` to `Gviz::plotTracks()`; Gviz does not
+#' infer plotting limits from tracks with a custom callback.
 #'
 #' @param hits A non-empty, single-chromosome `GRanges`.
 #' @param name Gviz track title.
@@ -211,7 +206,8 @@
 #' @param fill One color, a named feature-color vector, or an unnamed vector
 #'   containing at least one color per feature.
 #' @param border,boundaryColor,labelColor Colors for range outlines, the left
-#'   track boundary, and optional labels.
+#'   track boundary, and optional labels. `border` may be `NA` for borderless
+#'   ranges.
 #' @param triangleWidth Fixed triangle width in millimetres. Very short ranges
 #'   cap the triangle at 45 percent of their displayed width.
 #' @param geometry Range geometry. `"pointed"` retains the fixed-tip shape;
@@ -311,18 +307,19 @@ DirectionalRangeTrack <- function(
     borderWidth <- .validate_scalar_number(
         borderWidth, "borderWidth", minimum = 0
     )
-    border <- .validate_color(border, "border")
+    border <- .validate_color(border, "border", allowNA = TRUE)
     labelColor <- .validate_color(labelColor, "labelColor")
     directionColor <- .validate_color(directionColor, "directionColor")
     showLabels <- .validate_flag(showLabels, "showLabels")
     .validate_track_boundary(
         showBoundary, boundaryColor, boundaryWidth, boundaryInset
     )
+    ord <- order(IRanges::start(hits), IRanges::end(hits))
+    hits <- hits[ord]
+    features <- features[ord]
+    labels <- labels[ord]
     S4Vectors::mcols(hits)$label <- labels
-    hits <- sort(hits, ignore.strand = TRUE)
     S4Vectors::mcols(hits)$lane <- .assign_directional_lanes(hits, stacking)
-    features <- if (is.null(featureColumn)) rep.int("range", length(hits)) else
-        as.character(S4Vectors::mcols(hits)[[featureColumn]])
     fills <- .resolve_directional_fills(features, fill)
     vars <- list(
         hits = hits, fills = fills, triangleWidth = triangleWidth,

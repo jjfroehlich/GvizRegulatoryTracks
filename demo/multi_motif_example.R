@@ -34,7 +34,10 @@ if (!dir.exists(fixture_dir)) {
         "extdata", "example_multi_motif", package = "GvizRegulatoryTracks"
     )
 }
-output_dir <- Sys.getenv("GVIZ_DEMO_OUTPUT_DIR", file.path(getwd(), "demo_output"))
+output_dir <- Sys.getenv(
+    "GVIZ_DEMO_OUTPUT_DIR",
+    file.path(tempdir(), "GvizRegulatoryTracks_demo")
+)
 dir.create(output_dir, recursive = TRUE, showWarnings = FALSE)
 
 required <- file.path(fixture_dir, c(
@@ -228,8 +231,11 @@ png_file <- file.path(output_dir, "multi_motif_example.png")
 grDevices::pdf(pdf_file, width = 10, height = 11, useDingbats = FALSE)
 draw_demo()
 grDevices::dev.off()
-grDevices::png(png_file, width = 2000, height = 2200, res = 200,
-               type = "cairo", bg = "white")
+png_args <- list(
+    filename = png_file, width = 2000, height = 2200, res = 200, bg = "white"
+)
+if (isTRUE(capabilities("cairo"))) png_args$type <- "cairo"
+do.call(grDevices::png, png_args)
 draw_demo()
 grDevices::dev.off()
 

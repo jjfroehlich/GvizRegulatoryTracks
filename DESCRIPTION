@@ -4,8 +4,6 @@ Title: Score-Scaled Sequence, Motif, and Directional Tracks for Gviz
 Version: 0.1.0
 Authors@R: person("Jonathan", "Froehlich", role = c("aut", "cre"),
     email = "jonathan.froehlich@gmail.com")
-Author: Jonathan Froehlich [aut, cre]
-Maintainer: Jonathan Froehlich <jonathan.froehlich@gmail.com>
 URL: https://github.com/jjfroehlich/GvizRegulatoryTracks
 BugReports: https://github.com/jjfroehlich/GvizRegulatoryTracks/issues
 Description: Adds Grid-based Gviz custom tracks for signed, base-resolution
@@ -22,7 +20,6 @@ Imports:
     Biostrings,
     GenomicRanges,
     Gviz,
-    ggseqlogo,
     IRanges,
     S4Vectors,
     grDevices,
@@ -30,9 +27,13 @@ Imports:
     methods
 Suggests:
     Rsamtools,
+    ggseqlogo,
+    knitr,
+    rmarkdown,
     rtracklayer,
     testthat (>= 3.0.0),
     universalmotif
+VignetteBuilder: knitr
 Config/testthat/edition: 3
 Roxygen: list(markdown = TRUE)
 RoxygenNote: 7.3.2

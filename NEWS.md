@@ -38,7 +38,24 @@
 - Visible-range motif score scaling uses parsed numeric values for factor and
   character metadata rather than factor level codes.
 - Minus-strand motifs are reverse-complemented into reference-genome
-  orientation, including reversed Gviz axes.
+  orientation, and reversed Gviz axes (`reverseStrand = TRUE`) keep motif
+  columns aligned base-for-base with nucleotide scores without horizontally
+  mirroring glyphs.
+- Motif 0--2 bit y-axes render inward at the left edge of the data panel so
+  ticks and labels remain unclipped; continuous score legends support
+  `scoreLegendPosition = c("right", "left")` and size automatically for both
+  title and tick widths.
+- `ScoreSequenceTrack()` synchronizes post-construction `Gviz::displayPars()`
+  `ylim` updates across both letter and overview signal modes, compresses
+  overview `DataTrack` intervals with run-length encoding, and allows remote
+  URLs or custom `importFunction` targets.
+- Borderless shapes are supported via `border = NA` in
+  `DirectionalRangeTrack()` and `rangeBorder = NA` in `MotifLogoTrack()`.
+- Bundled the default `roboto_medium` A/C/G/T/N glyph outlines in
+  `R/sysdata.rda` and moved `ggseqlogo` to `Suggests` for optional alternative
+  fonts.
+- Added an introductory vignette (`vignettes/GvizRegulatoryTracks.Rmd`) and
+  expanded CI to test Linux, macOS, and Windows.
 - Track boundaries, nucleotide palettes, score normalization, aggregation,
   axes, labels, motif dimensions, and legends are configurable.
 - Two reproducible real-data examples use compact BigWig, BED, MEME, and FASTA

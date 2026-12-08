@@ -45,6 +45,7 @@ MotifLogoTrack(
   scoreLegendHeight = 23,
   scoreLegendDigits = 3L,
   scoreLegendColor = "#444444",
+  scoreLegendPosition = c("right", "left"),
   ...
 )
 }
@@ -107,9 +108,12 @@ boundary, leaving a visible gap between adjacent track segments.}
 \item{display}{Rendering mode: automatic logo/range switching, forced logo,
 or forced ranges.}
 
-\item{font}{A font name returned by \code{ggseqlogo::list_fonts(FALSE)}.}
+\item{font}{Glyph font name. \code{"roboto_medium"} is bundled; other fonts
+returned by \code{ggseqlogo::list_fonts(FALSE)} require the optional
+\code{ggseqlogo} package.}
 
-\item{rangeFill, rangeBorder, rangeAlpha}{Appearance of overview ranges.}
+\item{rangeFill, rangeBorder, rangeAlpha}{Appearance of overview ranges.
+\code{rangeBorder} may be \code{NA} for borderless overview ranges.}
 
 \item{maxRangeLabels}{Maximum number of overview ranges that may be labeled.}
 
@@ -154,6 +158,9 @@ height is capped when a track is shorter and does not grow with the track.}
 \item{scoreLegendColor}{Neutral legend fill when score controls brightness,
 opacity, or border while motif identity controls the logo fill.}
 
+\item{scoreLegendPosition}{Side of the data panel where the continuous score
+legend is placed: \code{"right"} (default) or \code{"left"}.}
+
 \item{...}{Additional Gviz display parameters.}
 }
 \value{
@@ -162,5 +169,7 @@ A \code{Gviz::CustomTrack}.
 \description{
 Place information-content sequence logos over exact motif-hit ranges. Logos
 are reverse-complemented for minus-strand hits, and overlapping hits are
-placed into deterministic lanes.
+placed into deterministic lanes. Supply \code{from}, \code{to}, and \code{chromosome} to
+\code{Gviz::plotTracks()}; Gviz does not infer plotting limits from tracks with a
+custom callback.
 }

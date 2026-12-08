@@ -338,10 +338,79 @@ test_that("contribution tracks draw in Gviz in both orientations", {
                                 chromosome = "chr1", start = 100)
     file <- tempfile(fileext = ".pdf")
     grDevices::pdf(file, width = 7, height = 2)
+    on.exit(if (grDevices::dev.cur() > 1L) grDevices::dev.off(), add = TRUE)
     expect_no_error(Gviz::plotTracks(track, chromosome = "chr1", from = 100, to = 107))
     expect_no_error(Gviz::plotTracks(track, chromosome = "chr1", from = 100, to = 107,
                                      reverseStrand = TRUE))
     expect_no_error(Gviz::plotTracks(track, chromosome = "chr1", from = 1, to = 1000))
     grDevices::dev.off()
     expect_gt(file.info(file)$size, 0)
+})
+
+test_that("score track fixes: end+region, importFunction, no reference leak, RLE signal", {
+    gr <- GenomicRanges::GRanges(
+        "chr1", IRanges::IRanges(c(1L, 11L, 21L), c(10L, 20L, 30L)),
+        score = c(1, 1, -2)
+    )
+    region <- GenomicRanges::GRanges("chr1", IRanges::IRanges(5L, 25L))
+    expect_no_error(ScoreSequenceTrack(scores = gr, region = region, end = 25L))
+    expect_error(ScoreSequenceTrack(scores = gr, region = region, end = 30L), "region")
+
+    # Overview DataTrack should be RLE-compressed (2 runs instead of 21 bases)
+    track <- ScoreSequenceTrack(scores = gr, region = region)
+    sig_track <- methods::slot(track, "variables")$signalTrack
+    expect_equal(length(sig_track), 2L)
+
+    # Custom importFunction works with non-file virtual identifiers
+    virtual <- ScoreSequenceTrack(
+        scores = "virtual://scores", region = region,
+        importFunction = function(file, selection) {
+            expect_identical(file, "virtual://scores")
+            GenomicRanges::GRanges("chr1", IRanges::IRanges(5L, 25L), score = 0.5)
+        }
+    )
+    expect_equal(methods::slot(virtual, "variables")$data$score, rep(0.5, 21L))
+
+    # Reference object is not retained inside track variables after construction
+    reference <- Biostrings::DNAStringSet(c(chr1 = paste(rep("ACGT", 10), collapse = "")))
+    with_ref <- ScoreSequenceTrack(
+        scores = rep(1, 4), reference = reference,
+        chromosome = "chr1", start = 1L
+    )
+    expect_false("reference" %in% names(methods::slot(with_ref, "variables")))
+})
+
+test_that("score track syncs displayPars ylim and unmirrors glyphs on reversed axis", {
+    track <- ScoreSequenceTrack(
+        "CG", c(1, 1), chromosome = "chr1", start = 10L, ylim = c(-1, 1)
+    )
+    Gviz::displayPars(track) <- list(ylim = c(-5, 5))
+    expect_equal(
+        GvizRegulatoryTracks:::.effective_score_ylim(
+            track, methods::slot(track, "variables")
+        ),
+        c(-5, 5)
+    )
+
+    # Verify letter glyph x-coordinates are flipped when reverseX = TRUE so
+    # asymmetric glyphs (C, G) render unmirrored under reversed xscale.
+    grDevices::pdf(NULL, width = 5, height = 2)
+    on.exit(if (grDevices::dev.cur() > 1L) grDevices::dev.off(), add = TRUE)
+    fwd_tree <- grid::grid.grabExpr({
+        grid::pushViewport(grid::viewport(xscale = c(9, 12), yscale = c(-1, 1)))
+        GvizRegulatoryTracks:::.draw_letter_glyph(
+            "C", 9.5, 10.5, 0, 1, "#2878B5", reverseX = FALSE
+        )
+        grid::popViewport()
+    })
+    rev_tree <- grid::grid.grabExpr({
+        grid::pushViewport(grid::viewport(xscale = c(12, 9), yscale = c(-1, 1)))
+        GvizRegulatoryTracks:::.draw_letter_glyph(
+            "C", 9.5, 10.5, 0, 1, "#2878B5", reverseX = TRUE
+        )
+        grid::popViewport()
+    })
+    fwd_x <- as.numeric(fwd_tree$children[[1L]]$x)
+    rev_x <- as.numeric(rev_tree$children[[1L]]$x)
+    expect_equal(rev_x, 20 - fwd_x, tolerance = 1e-8)
 })

@@ -125,13 +125,13 @@ scoreYlim <- contributionYlim
     hi <- if (is.null(targetRange)) max(IRanges::end(scores)) else IRanges::end(targetRange)
     positions <- seq.int(lo, hi)
     values <- rep(NA_real_, length(positions))
-    for (i in seq_along(scores)) {
-        left <- max(lo, IRanges::start(scores)[i])
-        right <- min(hi, IRanges::end(scores)[i])
-        if (left <= right) {
-            idx <- seq.int(left, right) - lo + 1L
-            values[idx] <- score_values[i]
-        }
+    starts <- IRanges::start(scores)
+    ends <- IRanges::end(scores)
+    lefts <- pmax(lo, starts)
+    rights <- pmin(hi, ends)
+    for (i in which(lefts <= rights)) {
+        idx <- seq.int(lefts[i], rights[i]) - lo + 1L
+        values[idx] <- score_values[i]
     }
     if (anyNA(values)) {
         if (identical(missing, "error")) {
@@ -322,7 +322,10 @@ scoreYlim <- contributionYlim
         stop("Package `rtracklayer` is required for BigWig/bedGraph score files.",
              call. = FALSE)
     }
-    if (!file.exists(path)) stop("Score file does not exist: ", path, call. = FALSE)
+    is_remote <- grepl("^(https?|ftp)://", path, ignore.case = TRUE)
+    if (!is_remote && !file.exists(path)) {
+        stop("Score file does not exist: ", path, call. = FALSE)
+    }
     out <- rtracklayer::import(path, which = region)
     .validate_one_based_granges(out, "imported scores")
     out
@@ -333,13 +336,25 @@ scoreYlim <- contributionYlim
     if (hasSequence && span <= maxBases) "letters" else "signal"
 }
 
+.effective_score_ylim <- function(object, vars) {
+    dp_ylim <- tryCatch(Gviz::displayPars(object, "ylim"), error = function(e) NULL)
+    if (is.numeric(dp_ylim) && length(dp_ylim) == 2L &&
+        all(is.finite(dp_ylim)) && dp_ylim[1L] < dp_ylim[2L]) {
+        return(as.numeric(dp_ylim))
+    }
+    vars$ylim
+}
+
 .make_signal_track <- function(data, chromosome, genome, ylim, showAxis,
                                baselineColor, signalType, signalAggregation,
                                signalWindow, signalWindowSize, signalColor,
                                signalFill) {
+    runs <- rle(data$score)
+    run_ends <- cumsum(runs$lengths)
+    run_starts <- run_ends - runs$lengths + 1L
     args <- list(
-        start = data$position, end = data$position,
-        data = matrix(data$score, nrow = 1L), chromosome = chromosome,
+        start = data$position[run_starts], end = data$position[run_ends],
+        data = matrix(runs$values, nrow = 1L), chromosome = chromosome,
         genome = if (is.null(genome)) "unknown" else as.character(genome),
         name = "", type = signalType, ylim = ylim, baseline = 0,
         showAxis = showAxis, col = signalColor, fill = signalFill,
@@ -359,8 +374,12 @@ scoreYlim <- contributionYlim
 .draw_gviz_signal_track <- function(object, prepare) {
     vars <- methods::slot(object, "variables")
     xscale <- as.numeric(grid::current.viewport()$xscale)
+    ylim <- .effective_score_ylim(object, vars)
     signal_track <- vars$signalTrack
-    Gviz::displayPars(signal_track) <- list(reverseStrand = xscale[1] > xscale[2])
+    Gviz::displayPars(signal_track) <- list(
+        reverseStrand = xscale[1] > xscale[2],
+        ylim = ylim
+    )
     signal_track <- Gviz::drawGD(
         signal_track, minBase = min(xscale), maxBase = max(xscale), prepare = prepare
     )
@@ -376,13 +395,14 @@ scoreYlim <- contributionYlim
 .draw_contribution_letters <- function(object) {
     vars <- methods::slot(object, "variables")
     xscale <- grid::current.viewport()$xscale
+    ylim <- .effective_score_ylim(object, vars)
     visible <- sort(as.numeric(xscale))
     keep <- vars$data$position >= visible[1] & vars$data$position <= visible[2]
     dat <- vars$data[keep, , drop = FALSE]
     reverse_axis <- xscale[1] > xscale[2]
     if (reverse_axis) dat$base <- .complement_bases(dat$base)
 
-    grid::pushViewport(grid::viewport(xscale = xscale, yscale = vars$ylim, clip = "on"))
+    grid::pushViewport(grid::viewport(xscale = xscale, yscale = ylim, clip = "on"))
     on.exit(grid::popViewport(), add = TRUE)
     if (vars$showBoundary) {
         .draw_track_left_boundary(
@@ -401,7 +421,7 @@ scoreYlim <- contributionYlim
                 b, dat$position[i] - 0.5, dat$position[i] + 0.5,
                 0, dat$score[i], col,
                 alpha = if (dat$score[i] < 0) vars$negativeAlpha else 1,
-                font = vars$font
+                font = vars$font, reverseX = reverse_axis
             )
         }
     }
@@ -468,7 +488,9 @@ scoreYlim <- contributionYlim
 #' @param maxBases Largest plotting viewport that will render letters.
 #' @param display Rendering mode: automatic letters/signal switching, forced
 #'   letters, or forced signal.
-#' @param font A font name returned by `ggseqlogo::list_fonts(FALSE)`.
+#' @param font Glyph font name. `"roboto_medium"` is bundled; other fonts
+#'   returned by `ggseqlogo::list_fonts(FALSE)` require the optional
+#'   `ggseqlogo` package.
 #' @param showAxis Let Gviz draw its standard numeric y axis in the title panel.
 #'   Standard Gviz display parameters such as `col.axis`, `cex.axis`, and
 #'   `yTicksAt` can be supplied through `...` or changed with
@@ -563,7 +585,8 @@ ScoreSequenceTrack <- function(sequence = NULL, scores, reference = NULL,
                  call. = FALSE)
         }
     }
-    if (methods::is(scores, "GRanges") && !is.null(end) && length(scores) &&
+    if (methods::is(scores, "GRanges") && is.null(region) && !is.null(end) &&
+        length(scores) &&
         .one_based_coordinate(end, "end") != max(IRanges::end(scores))) {
         stop("`end` disagrees with the GRanges end coordinate.", call. = FALSE)
     }
@@ -578,7 +601,12 @@ ScoreSequenceTrack <- function(sequence = NULL, scores, reference = NULL,
     score_source <- NULL
     if (is.character(scores) && length(scores) == 1L) {
         target_range <- .score_file_region(sequence, region, chromosome, start, end)
-        score_source <- normalizePath(scores, winslash = "/", mustWork = TRUE)
+        is_remote <- grepl("^(https?|ftp)://", scores, ignore.case = TRUE)
+        score_source <- if (is.null(importFunction) && !is_remote) {
+            normalizePath(scores, winslash = "/", mustWork = TRUE)
+        } else {
+            scores
+        }
         scores <- .import_score_file(score_source, target_range, importFunction)
         if (missing_was_default) missing <- "zero"
     } else if (!is.null(region)) {
@@ -616,7 +644,7 @@ ScoreSequenceTrack <- function(sequence = NULL, scores, reference = NULL,
         showBoundary = isTRUE(showBoundary), boundaryColor = boundaryColor,
         boundaryWidth = boundaryWidth, boundaryInset = boundaryInset,
         negativeAlpha = negativeAlpha, signalTrack = signal_track,
-        reference = reference, genome = genome
+        genome = genome
     )
     custom_track <- Gviz::CustomTrack(
         plottingFunction = function(GdObject, prepare = FALSE, ...) {

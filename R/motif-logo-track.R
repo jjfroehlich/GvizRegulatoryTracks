@@ -32,6 +32,12 @@
     x
 }
 
+.complement_ppm <- function(ppm) {
+    out <- ppm[c("T", "G", "C", "A"), , drop = FALSE]
+    rownames(out) <- c("A", "C", "G", "T")
+    out
+}
+
 .reverse_complement_ppm <- function(ppm) {
     out <- ppm[c("T", "G", "C", "A"), ncol(ppm):1L, drop = FALSE]
     rownames(out) <- c("A", "C", "G", "T")
@@ -40,9 +46,11 @@
 
 .oriented_motif_ppm <- function(ppm, hitStrand = "+", reverseAxis = FALSE,
                                 reverseComplementMinus = TRUE) {
-    hit_minus <- identical(as.character(hitStrand), "-")
-    if (xor(hit_minus && isTRUE(reverseComplementMinus), isTRUE(reverseAxis))) {
+    if (identical(as.character(hitStrand), "-") && isTRUE(reverseComplementMinus)) {
         ppm <- .reverse_complement_ppm(ppm)
+    }
+    if (isTRUE(reverseAxis)) {
+        ppm <- .complement_ppm(ppm)
     }
     ppm
 }
@@ -54,18 +62,10 @@
 }
 
 .assign_motif_lanes <- function(hits) {
-    ord <- order(IRanges::start(hits), IRanges::end(hits),
-                 as.character(S4Vectors::mcols(hits)$motif_id))
-    lanes <- integer(length(hits))
-    lane_ends <- integer()
-    for (idx in ord) {
-        available <- which(IRanges::start(hits)[idx] > lane_ends)
-        lane <- if (length(available)) available[1L] else length(lane_ends) + 1L
-        lanes[idx] <- lane
-        if (lane > length(lane_ends)) lane_ends <- c(lane_ends, IRanges::end(hits)[idx])
-        else lane_ends[lane] <- IRanges::end(hits)[idx]
-    }
-    lanes
+    .assign_range_lanes(
+        IRanges::start(hits), IRanges::end(hits),
+        S4Vectors::mcols(hits)$motif_id
+    )
 }
 
 .normalize_motif_collection <- function(motifs) {
@@ -86,11 +86,12 @@
     motif_names <- names(motifs)
     if (is.null(motif_names)) motif_names <- rep("", length(motifs))
     for (i in seq_along(motifs)) {
-        if (!nzchar(motif_names[i]) && inherits(motifs[[i]], "universalmotif")) {
+        if ((is.na(motif_names[i]) || !nzchar(motif_names[i])) &&
+            inherits(motifs[[i]], "universalmotif")) {
             motif_names[i] <- as.character(methods::slot(motifs[[i]], "name"))
         }
     }
-    if (any(!nzchar(motif_names))) {
+    if (anyNA(motif_names) || any(!nzchar(motif_names))) {
         stop("Plain motif matrices must be supplied in a named list.", call. = FALSE)
     }
     if (anyDuplicated(motif_names)) stop("Motif IDs must be unique.", call. = FALSE)
@@ -343,7 +344,8 @@
             .draw_letter_glyph(base, position - 0.5, position + 0.5,
                                bottom, top, fill, alpha = style$alpha, xpad = 0.02,
                                font = font, borderColor = style$border,
-                               borderWidth = scoreBorderWidth)
+                               borderWidth = scoreBorderWidth,
+                               reverseX = reverse_axis)
             bottom <- top
         }
     }
@@ -402,34 +404,55 @@
 .score_legend_styles <- function(vars, n = 64L) {
     scaled <- seq(0, 1, length.out = n)
     brightness <- vars$scoreBrightness[1] + scaled * diff(vars$scoreBrightness)
-    mapped <- if (is.null(vars$scorePalette)) {
-        .mix_with_white(rep(vars$scoreColor, n), brightness)
-    } else {
-        grDevices::colorRampPalette(vars$scorePalette)(n)
-    }
     aesthetics <- vars$scoreAesthetic
-    fill <- if (identical(aesthetics, "opacity")) {
+    uses_palette <- !is.null(vars$scorePalette) &&
+        any(c("fill", "border") %in% aesthetics)
+    base_color <- if ("fill" %in% aesthetics ||
+                      ("border" %in% aesthetics && !identical(vars$motifColorBy, "motif_id"))) {
+        vars$scoreColor
+    } else {
+        vars$scoreLegendColor
+    }
+    fill <- if (uses_palette) {
+        grDevices::colorRampPalette(vars$scorePalette)(n)
+    } else if (identical(aesthetics, "opacity")) {
         rep(vars$scoreLegendColor, n)
-    } else mapped
+    } else {
+        .mix_with_white(rep(base_color, n), brightness)
+    }
     alpha <- if ("opacity" %in% aesthetics) {
         vars$scoreOpacity[1] + scaled * diff(vars$scoreOpacity)
     } else rep(1, n)
     data.frame(fill = fill, alpha = alpha, scaled = scaled)
 }
 
-.score_legend_width <- function(title, minimumWidth, fontsize = 5.5,
-                                padding = 1.5) {
+.score_legend_width <- function(title, minimumWidth, tickLabels = NULL,
+                                fontsize = 5.5, padding = 1.5) {
     title <- if (is.null(title) || !length(title)) "" else as.character(title)[1L]
-    lines <- strsplit(title, "\n", fixed = TRUE)[[1L]]
-    title_width <- max(vapply(lines, function(line) {
-        grid::convertWidth(
-            grid::grobWidth(grid::textGrob(line, gp = grid::gpar(
-                fontsize = fontsize, fontface = "bold"
-            ))),
-            "mm", valueOnly = TRUE
-        )
-    }, numeric(1L)))
-    max(minimumWidth, title_width + 2 * padding)
+    title_width <- if (nzchar(title)) {
+        lines <- strsplit(title, "\n", fixed = TRUE)[[1L]]
+        max(vapply(lines, function(line) {
+            grid::convertWidth(
+                grid::grobWidth(grid::textGrob(line, gp = grid::gpar(
+                    fontsize = fontsize, fontface = "bold"
+                ))),
+                "mm", valueOnly = TRUE
+            )
+        }, numeric(1L)))
+    } else 0
+    tick_required <- 0
+    if (!is.null(tickLabels) && length(tickLabels)) {
+        tick_width <- max(vapply(as.character(tickLabels), function(lbl) {
+            grid::convertWidth(
+                grid::grobWidth(grid::textGrob(lbl, gp = grid::gpar(
+                    fontsize = fontsize
+                ))),
+                "mm", valueOnly = TRUE
+            )
+        }, numeric(1L)))
+        tick_required <- (tick_width + padding) / 0.52
+    }
+    max(minimumWidth, title_width + 2 * padding, tick_required)
 }
 
 .score_legend_layout <- function(title) {
@@ -456,13 +479,23 @@
     styles <- .score_legend_styles(vars)
     layout <- .score_legend_layout(vars$scoreLegendTitle)
     n <- nrow(styles)
+    ticks <- seq(scoreLimits[1], scoreLimits[2], length.out = 3L)
+    tick_labels <- formatC(
+        ticks, digits = vars$scoreLegendDigits, format = "fg", flag = "#"
+    )
     track_height <- grid::convertHeight(grid::unit(1, "npc"), "mm", valueOnly = TRUE)
     legend_height <- min(vars$scoreLegendHeight, max(3, track_height - 2))
     legend_width <- .score_legend_width(
-        vars$scoreLegendTitle, vars$scoreLegendWidth
+        vars$scoreLegendTitle, vars$scoreLegendWidth, tickLabels = tick_labels
     )
+    legend_pos <- if (identical(vars$scoreLegendPosition, "left")) "left" else "right"
+    legend_x <- if (legend_pos == "left") {
+        grid::unit(1, "mm")
+    } else {
+        grid::unit(1, "npc") - grid::unit(1, "mm")
+    }
     grid::pushViewport(grid::viewport(
-        x = grid::unit(1, "npc") - grid::unit(1, "mm"), just = "right",
+        x = legend_x, just = legend_pos,
         y = grid::unit(0.5, "npc"),
         width = grid::unit(legend_width, "mm"),
         height = grid::unit(legend_height, "mm"),
@@ -494,7 +527,6 @@
         width = grid::unit(0.22, "native"), height = grid::unit(ymax - ymin, "native"),
         gp = grid::gpar(fill = NA, col = "#555555", lwd = 0.55)
     )
-    ticks <- seq(scoreLimits[1], scoreLimits[2], length.out = 3L)
     tick_y <- seq(ymin, ymax, length.out = 3L)
     grid::grid.segments(
         x0 = grid::unit(0.37, "native"), x1 = grid::unit(0.44, "native"),
@@ -502,7 +534,7 @@
         gp = grid::gpar(col = "#444444", lwd = 0.5)
     )
     grid::grid.text(
-        formatC(ticks, digits = vars$scoreLegendDigits, format = "fg", flag = "#"),
+        tick_labels,
         x = grid::unit(0.48, "native"), y = grid::unit(tick_y, "native"),
         just = "left", gp = grid::gpar(col = "#333333", fontsize = 5.5)
     )
@@ -558,6 +590,29 @@
     )
 }
 
+.draw_motif_yaxis <- function(baseline, motifHeight) {
+    axis_at <- baseline + c(0, 0.5, 1) * motifHeight
+    grid::grid.segments(
+        x0 = grid::unit(0.4, "mm"), x1 = grid::unit(0.4, "mm"),
+        y0 = grid::unit(axis_at[1L], "native"),
+        y1 = grid::unit(axis_at[3L], "native"),
+        gp = grid::gpar(col = "#555555", lwd = 0.6)
+    )
+    grid::grid.segments(
+        x0 = grid::unit(0.4, "mm"), x1 = grid::unit(1.4, "mm"),
+        y0 = grid::unit(axis_at, "native"),
+        y1 = grid::unit(axis_at, "native"),
+        gp = grid::gpar(col = "#555555", lwd = 0.6)
+    )
+    grid::grid.text(
+        c("0", "1", "2"),
+        x = grid::unit(1.8, "mm"), y = grid::unit(axis_at, "native"),
+        just = c("left", "center"),
+        gp = grid::gpar(col = "#555555", fontsize = 6.5)
+    )
+    invisible(NULL)
+}
+
 .draw_motif_ranges <- function(hits, styles, vars, xscale) {
     nlanes <- max(1L, if (length(hits)) max(S4Vectors::mcols(hits)$lane) else 1L)
     labels_visible <- vars$showLabels && length(hits) <= vars$maxRangeLabels
@@ -567,26 +622,30 @@
     ))
     on.exit(grid::popViewport(), add = TRUE)
     if (!length(hits)) return(invisible(NULL))
+    starts <- IRanges::start(hits)
+    ends <- IRanges::end(hits)
+    widths <- IRanges::width(hits)
     lanes <- S4Vectors::mcols(hits)$lane
     range_styles <- .resolve_motif_range_styles(styles, vars)
-    for (i in seq_along(hits)) {
-        grid::grid.rect(
-            x = grid::unit((IRanges::start(hits)[i] + IRanges::end(hits)[i]) / 2,
-                           "native"),
-            y = grid::unit(lanes[i], "native"),
-            width = grid::unit(IRanges::width(hits)[i], "native"),
-            height = grid::unit(0.64, "native"),
-            gp = grid::gpar(
-                fill = grDevices::adjustcolor(
-                    range_styles$fill[i], alpha.f = range_styles$alpha[i]
-                ),
-                col = grDevices::adjustcolor(
-                    range_styles$border[i], alpha.f = range_styles$alpha[i]
-                ),
-                lwd = 0.6
-            )
+    fill_cols <- Map(
+        function(col, a) grDevices::adjustcolor(col, alpha.f = a),
+        range_styles$fill, range_styles$alpha
+    )
+    border_cols <- Map(
+        function(col, a) if (is.na(col)) NA else grDevices::adjustcolor(col, alpha.f = a),
+        range_styles$border, range_styles$alpha
+    )
+    grid::grid.rect(
+        x = grid::unit((starts + ends) / 2, "native"),
+        y = grid::unit(lanes, "native"),
+        width = grid::unit(widths, "native"),
+        height = grid::unit(0.64, "native"),
+        gp = grid::gpar(
+            fill = unlist(fill_cols, use.names = FALSE),
+            col = unlist(border_cols, use.names = FALSE),
+            lwd = 0.6
         )
-    }
+    )
     if (labels_visible) {
         ids <- .motif_hit_labels(hits, vars$showStrand)
         label_layout <- .motif_label_layout(hits, xscale)
@@ -640,15 +699,20 @@
         )
     }
     if (vars$showAxis) {
-        axis_at <- layout$baselines[1L] +
-            c(0, 0.5, 1) * layout$motifHeight
-        grid::grid.yaxis(at = axis_at, label = c("0", "1", "2"), main = FALSE,
-                         gp = grid::gpar(col = "#555555", fontsize = 7))
+        .draw_motif_yaxis(layout$baselines[1L], layout$motifHeight)
     }
     if (length(hits)) {
+        motif_ids <- as.character(S4Vectors::mcols(hits)$motif_id)
+        lanes <- S4Vectors::mcols(hits)$lane
+        hit_labels <- if (vars$showLabels) {
+            .motif_hit_labels(hits, vars$showStrand)
+        } else NULL
+        label_layout <- if (vars$showLabels) {
+            .motif_label_layout(hits, xscale)
+        } else NULL
         for (i in seq_along(hits)) {
-            id <- as.character(S4Vectors::mcols(hits)$motif_id[i])
-            lane <- S4Vectors::mcols(hits)$lane[i]
+            id <- motif_ids[i]
+            lane <- lanes[i]
             baseline <- layout$baselines[lane]
             .draw_motif_logo(hits[i], vars$ppms[[id]], baseline,
                              layout$motifHeight, reverse_axis,
@@ -656,11 +720,10 @@
                              vars$scoreBorderWidth, vars$reverseComplementMinus)
             if (vars$showLabels) {
                 y <- baseline + layout$motifHeight + layout$labelHeight / 2
-                label_layout <- .motif_label_layout(hits[i], xscale)
                 grid::grid.text(
-                    .motif_hit_labels(hits[i], vars$showStrand),
-                    x = grid::unit(label_layout$x, "native"),
-                    y = grid::unit(y, "native"), just = label_layout$just,
+                    hit_labels[i],
+                    x = grid::unit(label_layout$x[i], "native"),
+                    y = grid::unit(y, "native"), just = label_layout$just[i],
                     gp = grid::gpar(
                         col = "#333333", fontsize = layout$labelFontsize
                     )
@@ -676,7 +739,9 @@
 #'
 #' Place information-content sequence logos over exact motif-hit ranges. Logos
 #' are reverse-complemented for minus-strand hits, and overlapping hits are
-#' placed into deterministic lanes.
+#' placed into deterministic lanes. Supply `from`, `to`, and `chromosome` to
+#' `Gviz::plotTracks()`; Gviz does not infer plotting limits from tracks with a
+#' custom callback.
 #'
 #' @param hits Single-chromosome `GRanges` of motif matches or a BED file path.
 #' @param motifs Named list of PPM/PCM matrices, `universalmotif` object(s), or
@@ -716,8 +781,11 @@
 #' @param maxBases Largest plotting viewport that will render logos.
 #' @param display Rendering mode: automatic logo/range switching, forced logo,
 #'   or forced ranges.
-#' @param font A font name returned by `ggseqlogo::list_fonts(FALSE)`.
+#' @param font Glyph font name. `"roboto_medium"` is bundled; other fonts
+#'   returned by `ggseqlogo::list_fonts(FALSE)` require the optional
+#'   `ggseqlogo` package.
 #' @param rangeFill,rangeBorder,rangeAlpha Appearance of overview ranges.
+#'   `rangeBorder` may be `NA` for borderless overview ranges.
 #' @param maxRangeLabels Maximum number of overview ranges that may be labeled.
 #' @param scoreColumn Numeric hit metadata column used for confidence styling.
 #'   Numeric factor and character columns are parsed strictly.
@@ -747,6 +815,8 @@
 #' @param scoreLegendDigits Significant digits used for legend tick labels.
 #' @param scoreLegendColor Neutral legend fill when score controls brightness,
 #'   opacity, or border while motif identity controls the logo fill.
+#' @param scoreLegendPosition Side of the data panel where the continuous score
+#'   legend is placed: `"right"` (default) or `"left"`.
 #' @param ... Additional Gviz display parameters.
 #' @return A `Gviz::CustomTrack`.
 #' @export
@@ -777,23 +847,15 @@ MotifLogoTrack <- function(hits, motifs, motifIdColumn = NULL,
                            showScoreLegend = TRUE, scoreLegendTitle = NULL,
                            scoreLegendWidth = 16, scoreLegendHeight = 23,
                            scoreLegendDigits = 3L,
-                           scoreLegendColor = "#444444", ...) {
+                           scoreLegendColor = "#444444",
+                           scoreLegendPosition = c("right", "left"), ...) {
     matrixType <- match.arg(matrixType)
     display <- match.arg(display)
     motifColorBy <- match.arg(motifColorBy)
+    scoreLegendPosition <- match.arg(scoreLegendPosition)
     colors <- .validate_colors(colors)
-    if (!is.null(scoreColumn) &&
-        (!is.character(scoreColumn) || length(scoreColumn) != 1L ||
-         is.na(scoreColumn) || !nzchar(scoreColumn))) {
-        stop("`scoreColumn` must be NULL or one non-empty column name.",
-             call. = FALSE)
-    }
-    if (!is.null(labelColumn) &&
-        (!is.character(labelColumn) || length(labelColumn) != 1L ||
-         is.na(labelColumn) || !nzchar(labelColumn))) {
-        stop("`labelColumn` must be NULL or one non-empty column name.",
-             call. = FALSE)
-    }
+    scoreColumn <- .validate_optional_column_name(scoreColumn, "scoreColumn")
+    labelColumn <- .validate_optional_column_name(labelColumn, "labelColumn")
     showLabels <- .validate_flag(showLabels, "showLabels")
     showStrand <- .validate_flag(showStrand, "showStrand")
     reverseComplementMinus <- .validate_flag(
@@ -815,15 +877,11 @@ MotifLogoTrack <- function(hits, motifs, motifIdColumn = NULL,
         scoreBorderWidth, "scoreBorderWidth", minimum = 0
     )
     rangeFill <- .validate_color(rangeFill, "rangeFill")
-    rangeBorder <- .validate_color(rangeBorder, "rangeBorder")
-    if (!is.numeric(laneGap) || length(laneGap) != 1L ||
-        !is.finite(laneGap) || laneGap < 0) {
-        stop("`laneGap` must be one non-negative number.", call. = FALSE)
-    }
-    if (!is.numeric(motifHeight) || length(motifHeight) != 1L ||
-        !is.finite(motifHeight) || motifHeight <= 0) {
-        stop("`motifHeight` must be one positive number of mm.", call. = FALSE)
-    }
+    rangeBorder <- .validate_color(rangeBorder, "rangeBorder", allowNA = TRUE)
+    laneGap <- .validate_scalar_number(laneGap, "laneGap", minimum = 0)
+    motifHeight <- .validate_scalar_number(
+        motifHeight, "motifHeight", minimum = 0, minimumInclusive = FALSE
+    )
     .validate_track_boundary(
         showBoundary, boundaryColor, boundaryWidth, boundaryInset
     )
@@ -838,6 +896,9 @@ MotifLogoTrack <- function(hits, motifs, motifIdColumn = NULL,
             stop("Motif labels must be non-missing strings.", call. = FALSE)
         }
         S4Vectors::mcols(prepared$hits)$label <- labels
+    } else {
+        S4Vectors::mcols(prepared$hits)$label <-
+            as.character(S4Vectors::mcols(prepared$hits)$motif_id)
     }
     motif_colors <- .resolve_motif_colors(
         S4Vectors::mcols(prepared$hits)$motif_id, motifColorBy, motifPalette
@@ -878,14 +939,14 @@ MotifLogoTrack <- function(hits, motifs, motifIdColumn = NULL,
         stop("`scoreLegendTitle` must be NULL or one character string.",
              call. = FALSE)
     }
-    if (!is.numeric(scoreLegendWidth) || length(scoreLegendWidth) != 1L ||
-        !is.finite(scoreLegendWidth) || scoreLegendWidth <= 0) {
-        stop("`scoreLegendWidth` must be one positive number of mm.", call. = FALSE)
-    }
-    if (!is.numeric(scoreLegendHeight) || length(scoreLegendHeight) != 1L ||
-        !is.finite(scoreLegendHeight) || scoreLegendHeight <= 0) {
-        stop("`scoreLegendHeight` must be one positive number of mm.", call. = FALSE)
-    }
+    scoreLegendWidth <- .validate_scalar_number(
+        scoreLegendWidth, "scoreLegendWidth", minimum = 0,
+        minimumInclusive = FALSE
+    )
+    scoreLegendHeight <- .validate_scalar_number(
+        scoreLegendHeight, "scoreLegendHeight", minimum = 0,
+        minimumInclusive = FALSE
+    )
     scoreLegendDigits <- .validate_scalar_number(
         scoreLegendDigits, "scoreLegendDigits", minimum = 0, whole = TRUE,
         minimumInclusive = FALSE
@@ -915,7 +976,8 @@ MotifLogoTrack <- function(hits, motifs, motifIdColumn = NULL,
         scoreLegendWidth = scoreLegendWidth,
         scoreLegendHeight = scoreLegendHeight,
         scoreLegendDigits = scoreLegendDigits,
-        scoreLegendColor = scoreLegendColor
+        scoreLegendColor = scoreLegendColor,
+        scoreLegendPosition = scoreLegendPosition
     ))
     Gviz::CustomTrack(
         plottingFunction = function(GdObject, prepare = FALSE, ...) {

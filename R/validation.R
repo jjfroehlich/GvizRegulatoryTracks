@@ -28,14 +28,18 @@
         valid <- if (maximumInclusive) x <= maximum else x < maximum
     }
     if (!valid) {
+        sign_label <- if (minimum == 0 && !minimumInclusive) " positive" else ""
         qualifier <- if (whole) " whole number" else " number"
-        stop("`", argument, "` must be one finite", qualifier,
+        stop("`", argument, "` must be one finite", sign_label, qualifier,
              " in the supported range.", call. = FALSE)
     }
     if (whole) as.integer(x) else as.numeric(x)
 }
 
-.validate_color <- function(x, argument) {
+.validate_color <- function(x, argument, allowNA = FALSE) {
+    if (isTRUE(allowNA) && length(x) == 1L && is.na(x)) {
+        return(NA_character_)
+    }
     if (!is.character(x) || length(x) != 1L || is.na(x)) {
         stop("`", argument, "` must be one valid color.", call. = FALSE)
     }
@@ -80,4 +84,31 @@
              call. = FALSE)
     }
     values
+}
+
+.assign_range_lanes <- function(starts, ends, tieBreaker = NULL) {
+    n <- length(starts)
+    if (!n) return(integer())
+    starts <- as.integer(starts)
+    ends <- as.integer(ends)
+    ord <- if (is.null(tieBreaker)) {
+        order(starts, ends, seq_len(n))
+    } else {
+        order(starts, ends, as.character(tieBreaker), seq_len(n))
+    }
+    lanes <- integer(n)
+    lane_ends <- integer()
+    for (idx in ord) {
+        s <- starts[idx]
+        e <- ends[idx]
+        available <- which(s > lane_ends)
+        lane <- if (length(available)) available[1L] else length(lane_ends) + 1L
+        lanes[idx] <- lane
+        if (lane > length(lane_ends)) {
+            lane_ends <- c(lane_ends, e)
+        } else {
+            lane_ends[lane] <- e
+        }
+    }
+    lanes
 }

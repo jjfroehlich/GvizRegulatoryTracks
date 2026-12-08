@@ -45,20 +45,39 @@
 }
 
 .load_glyph_font <- function(font = "roboto_medium") {
+    if (!is.character(font) || length(font) != 1L || is.na(font) || !nzchar(font)) {
+        stop("`font` must be one non-empty font name.", call. = FALSE)
+    }
+    if (exists(font, envir = .glyph_cache, inherits = FALSE)) {
+        return(get(font, envir = .glyph_cache, inherits = FALSE))
+    }
+    if (exists(".default_glyph_fonts", inherits = TRUE) &&
+        font %in% names(.default_glyph_fonts)) {
+        glyphs <- .default_glyph_fonts[[font]]
+        assign(font, glyphs, envir = .glyph_cache)
+        return(glyphs)
+    }
+    if (!requireNamespace("ggseqlogo", quietly = TRUE)) {
+        stop("Package `ggseqlogo` is required for font `", font,
+             "`. The default font `roboto_medium` is bundled and works without `ggseqlogo`.",
+             call. = FALSE)
+    }
     available <- ggseqlogo::list_fonts(FALSE)
     if (!font %in% available) {
         stop("Unknown ggseqlogo font `", font, "`. Available fonts: ",
              paste(available, collapse = ", "), call. = FALSE)
     }
-    if (!exists(font, envir = .glyph_cache, inherits = FALSE)) {
-        path <- system.file("extdata", paste0(font, ".font"), package = "ggseqlogo")
-        if (!nzchar(path)) stop("Could not locate ggseqlogo font `", font, "`.", call. = FALSE)
-        dat <- readRDS(path)
-        dat <- dat[dat$letter %in% c("A", "C", "G", "T", "N"), , drop = FALSE]
-        glyphs <- split(dat[order(dat$letter, dat$order), c("x", "y")], dat$letter)
-        assign(font, glyphs, envir = .glyph_cache)
+    path <- system.file("extdata", paste0(font, ".font"), package = "ggseqlogo")
+    if (!nzchar(path)) stop("Could not locate ggseqlogo font `", font, "`.", call. = FALSE)
+    dat <- readRDS(path)
+    required_cols <- c("letter", "order", "x", "y")
+    if (!is.data.frame(dat) || !all(required_cols %in% names(dat))) {
+        stop("Unexpected ggseqlogo font format for `", font, "`.", call. = FALSE)
     }
-    get(font, envir = .glyph_cache, inherits = FALSE)
+    dat <- dat[dat$letter %in% c("A", "C", "G", "T", "N"), , drop = FALSE]
+    glyphs <- split(dat[order(dat$letter, dat$order), c("x", "y")], dat$letter)
+    assign(font, glyphs, envir = .glyph_cache)
+    glyphs
 }
 
 .validate_colors <- function(colors) {
@@ -77,7 +96,7 @@
 .draw_letter_glyph <- function(base, xleft, xright, ybottom, ytop, color,
                                alpha = 1, xpad = 0.04, ypad = 0,
                                font = "roboto_medium", borderColor = NA,
-                               borderWidth = 0.6) {
+                               borderWidth = 0.6, reverseX = FALSE) {
     if (!is.finite(ybottom) || !is.finite(ytop) || identical(ybottom, ytop)) {
         return(invisible(NULL))
     }
@@ -102,7 +121,8 @@
     dx <- xright - xleft
     dy <- ytop - ybottom
     glyph <- glyphs[[base]]
-    xx <- xleft + dx * (xpad + glyph$x * (1 - 2 * xpad))
+    gx <- if (isTRUE(reverseX)) 1 - glyph$x else glyph$x
+    xx <- xleft + dx * (xpad + gx * (1 - 2 * xpad))
     yy <- ybottom + dy * (ypad + glyph$y * (1 - 2 * ypad))
     grid::grid.path(
         x = grid::unit(xx, "native"), y = grid::unit(yy, "native"),

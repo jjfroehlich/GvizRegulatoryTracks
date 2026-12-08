@@ -173,3 +173,41 @@ test_that("DirectionalRangeTrack is exported", {
         "DirectionalRangeTrack" %in% getNamespaceExports("GvizRegulatoryTracks")
     )
 })
+
+test_that("directional tracks handle column collisions, NA borders, and above-label headroom", {
+    hits <- GenomicRanges::GRanges(
+        "chr1", IRanges::IRanges(c(30, 10), width = c(10, 10)),
+        strand = c("-", "+"),
+        label = c("promoter", "enhancer"),
+        display_name = c("P1", "E1")
+    )
+    track <- DirectionalRangeTrack(
+        hits, featureColumn = "label", labelColumn = "display_name",
+        fill = c(enhancer = "#0072B2", promoter = "#D55E00"),
+        border = NA, rangeHeight = 0.95, showLabels = TRUE,
+        labelPosition = "above"
+    )
+    vars <- methods::slot(track, "variables")
+    # Sorted by genomic coordinate: enhancer (10..19) first, promoter (30..39) second
+    expect_equal(vars$fills, c("#0072B2", "#D55E00"))
+    expect_equal(S4Vectors::mcols(vars$hits)$label, c("E1", "P1"))
+    expect_true(is.na(vars$border))
+
+    # Also verify featureColumn = "lane" does not collide with assigned lanes
+    lane_hits <- GenomicRanges::GRanges(
+        "chr1", IRanges::IRanges(c(10, 15), width = 10),
+        lane = c("L_A", "L_B")
+    )
+    lane_track <- DirectionalRangeTrack(
+        lane_hits, featureColumn = "lane",
+        fill = c(L_A = "#112233", L_B = "#445566")
+    )
+    expect_equal(
+        methods::slot(lane_track, "variables")$fills,
+        c("#112233", "#445566")
+    )
+
+    grDevices::pdf(NULL, width = 7, height = 2)
+    on.exit(if (grDevices::dev.cur() > 1L) grDevices::dev.off(), add = TRUE)
+    expect_no_error(Gviz::plotTracks(track, chromosome = "chr1", from = 1, to = 50))
+})

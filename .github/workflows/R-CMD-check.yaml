@@ -9,14 +9,16 @@ permissions: read-all
 
 jobs:
   R-CMD-check:
-    runs-on: ubuntu-latest
-    name: R ${{ matrix.config.r }} / Bioconductor ${{ matrix.config.bioc }}
+    runs-on: ${{ matrix.config.os }}
+    name: ${{ matrix.config.os }} / R ${{ matrix.config.r }} / Bioconductor ${{ matrix.config.bioc }}
     strategy:
       fail-fast: false
       matrix:
         config:
-          - {r: release, bioc: release}
-          - {r: devel, bioc: devel}
+          - {os: ubuntu-latest, r: release, bioc: release}
+          - {os: ubuntu-latest, r: devel, bioc: devel}
+          - {os: macos-latest, r: release, bioc: release}
+          - {os: windows-latest, r: release, bioc: release}
     env:
       GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
       R_KEEP_PKG_SOURCE: yes
