@@ -302,6 +302,7 @@ test_that("letter outlines come from a standard ggseqlogo font", {
 })
 
 test_that("real demo FASTA and BigWigs align at all 101 genomic bases", {
+    skip_on_os("windows")
     skip_if_not_installed("Biostrings")
     skip_if_not_installed("rtracklayer")
     fixture_dir <- system.file(

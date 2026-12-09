@@ -9,11 +9,8 @@ script_path <- function() {
 }
 
 package_root <- normalizePath(file.path(dirname(script_path()), ".."), winslash = "/")
-if (file.exists(file.path(package_root, "DESCRIPTION")) &&
-        requireNamespace("devtools", quietly = TRUE)) {
-    devtools::load_all(package_root, quiet = TRUE)
-} else if (!requireNamespace("GvizRegulatoryTracks", quietly = TRUE)) {
-    stop("Install devtools or GvizRegulatoryTracks.")
+if (!requireNamespace("GvizRegulatoryTracks", quietly = TRUE)) {
+    stop("Install GvizRegulatoryTracks before running this demo.")
 }
 
 suppressPackageStartupMessages({

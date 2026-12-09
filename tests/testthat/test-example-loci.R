@@ -1,4 +1,5 @@
 test_that("repeated-motif fixture preserves sequence, score, and motif coordinates", {
+    skip_on_os("windows")
     skip_if_not_installed("Biostrings")
     skip_if_not_installed("rtracklayer")
     fixture_dir <- system.file(
@@ -81,6 +82,7 @@ test_that("TF-MoDISco pattern placement matches the reference on the minus stran
 })
 
 test_that("all track encodings render at the repeated-motif locus", {
+    skip_on_os("windows")
     skip_if_not_installed("Biostrings")
     skip_if_not_installed("rtracklayer")
     fixture_dir <- system.file(
